@@ -45,7 +45,7 @@ jobs:
             LICENSE
           if-no-files-found: error
 
-  draft-release:
+  publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
@@ -56,12 +56,12 @@ jobs:
         with:
           name: ModSwitch-Windows-x64
           path: release
-      - name: Create or update the draft GitHub Release
+      - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
             release/dist/ModSwitch-Setup-x64.exe \
             release/dist/ModSwitch-Windows-x64.exe \
