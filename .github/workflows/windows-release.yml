@@ -1,0 +1,61 @@
+name: Windows executable
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          architecture: x64
+      - name: Install packaging dependencies
+        run: python -m pip install -r requirements.txt -r requirements-build.txt
+      - name: Build
+        run: ./packaging/build-windows.ps1
+      - name: Check the packaged executable
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $env:MODSWITCH_MC_ROOT = Join-Path $env:RUNNER_TEMP 'modswitch-check'
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'modswitch-local'
+          $process = Start-Process ./dist/ModSwitch-Windows-x64.exe -ArgumentList '--self-check' -Wait -PassThru -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Packaged check failed ($($process.ExitCode))" }
+          if (!(Test-Path -LiteralPath "$env:MODSWITCH_MC_ROOT/.modswitch/state.json")) {
+            throw 'The packaged executable did not create isolated state.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ModSwitch-Windows-x64
+          path: |
+            dist/ModSwitch-Windows-x64.exe
+            dist/THIRD-PARTY-NOTICES.txt
+            LICENSE
+          if-no-files-found: error
+
+  draft-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ModSwitch-Windows-x64
+          path: release
+      - name: Create a draft GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+          release/dist/ModSwitch-Windows-x64.exe release/dist/THIRD-PARTY-NOTICES.txt release/LICENSE

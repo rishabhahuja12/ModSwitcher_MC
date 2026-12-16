@@ -1,12 +1,17 @@
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_MC_ROOT = Path(os.environ.get("MODSWITCH_MC_ROOT") or
                        Path(os.environ.get("APPDATA", Path.home())) / ".minecraft").expanduser().resolve()
 DOWNLOADS_DIR = Path(os.environ.get("MODSWITCH_DOWNLOADS", Path.home() / "Downloads")).expanduser()
-DEFAULT_PROFILES_DIR = BASE_DIR / "profiles"
-DEFAULT_STATE_FILE = BASE_DIR / "state.json"
+PACKAGED = getattr(sys, "frozen", False)
+DATA_DIR = DEFAULT_MC_ROOT / ".modswitch" if PACKAGED else BASE_DIR
+RUNTIME_DIR = (Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ModSwitch" / "runtime"
+               if PACKAGED else BASE_DIR / ".runtime")
+DEFAULT_PROFILES_DIR = DATA_DIR / "profiles"
+DEFAULT_STATE_FILE = DATA_DIR / "state.json"
 
 # Folders and files inside .minecraft that belong to a modpack profile
 MANAGED_DIRS: tuple[str, ...] = (

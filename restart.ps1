@@ -53,11 +53,11 @@ try {
     $fresh = Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $launcher) -WorkingDirectory $PSScriptRoot -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
-        if ($fresh.HasExited) { throw "ModSwitch exited during startup. See $PSScriptRoot\launcher.log." }
+        if ($fresh.HasExited) { throw "ModSwitch exited during startup. See $PSScriptRoot\.runtime\launcher.log." }
         if ((Get-ListenerId) -eq $fresh.Id) { exit 0 }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "The fresh server did not start listening within 20 seconds. See $PSScriptRoot\launcher.log."
+    throw "The fresh server did not start listening within 20 seconds. See $PSScriptRoot\.runtime\launcher.log."
 } catch {
     [Console]::Error.WriteLine("ModSwitch: " + $_.Exception.Message)
     exit 1

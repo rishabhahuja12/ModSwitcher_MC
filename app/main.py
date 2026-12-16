@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.services.discovery import discover_packs
-from app.services.tlauncher import available_versions, can_select_version, installed_version, open_tlauncher, launcher_running, launcher_window
+from app.services.tlauncher import available_versions, can_select_version, installed_version, launcher_executable, open_tlauncher, launcher_running, launcher_window
 from app.services.process_guard import ProcessCheckError, game_running, process_snapshot
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -113,7 +113,7 @@ def create_app(
                         raise HTTPException(404, "Profile not found.")
                     if running or visible or busy_starting:
                         raise HTTPException(409, "Close TLauncher and finish any launcher startup before switching and opening.")
-                    if not (pm.mc_root / "TLauncher.exe").is_file():
+                    if not launcher_executable(pm.mc_root).is_file():
                         raise HTTPException(404, "TLauncher.exe is missing.")
                     if not version or not re.fullmatch(r"[a-zA-Z0-9 ._+-]+", version):
                         raise HTTPException(409, "Install the pack's loader in TLauncher or choose its exact entry in Edit.")
@@ -139,7 +139,7 @@ def create_app(
     @app.get("/api/status", response_model=SystemStatus)
     def get_status() -> SystemStatus:
         status = pm.get_status()
-        status.tlauncher_installed = (pm.mc_root / "TLauncher.exe").is_file()
+        status.tlauncher_installed = launcher_executable(pm.mc_root).is_file()
         status.tlauncher_versions = available_versions(pm.mc_root)
         status.tlauncher_configured = can_select_version(pm.mc_root)
         return status

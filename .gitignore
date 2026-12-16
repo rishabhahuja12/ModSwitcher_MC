@@ -16,3 +16,6 @@ __pycache__/
 *.mrpack
 *.zip
 *.exe
+/build/
+/dist/
+*.spec

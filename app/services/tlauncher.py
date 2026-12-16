@@ -29,8 +29,20 @@ def installed_version(root: Path, loader: str, minecraft: str, override=None):
     return names.get(loader.casefold()) or names.get(loader.replace(" ", "-").casefold())
 
 
+def launcher_executable(root: Path) -> Path:
+    override = os.environ.get("MODSWITCH_TLAUNCHER_EXE")
+    return Path(override).expanduser().resolve() if override else root / "TLauncher.exe"
+
+
 def launcher_properties(root: Path) -> Path:
-    return root.parent / ".tlauncher" / "tlauncher-2.0.properties"
+    override = os.environ.get("MODSWITCH_TLAUNCHER_PROPERTIES")
+    if override:
+        return Path(override).expanduser().resolve()
+    nearby = root.parent / ".tlauncher" / "tlauncher-2.0.properties"
+    roaming = os.environ.get("APPDATA")
+    if nearby.is_file() or not roaming:
+        return nearby
+    return Path(roaming) / ".tlauncher" / nearby.name
 
 
 def can_select_version(root: Path) -> bool:
@@ -72,7 +84,7 @@ def launcher_window(focus=False):
 
 
 def open_tlauncher(root, version, *, running=None, require_selection=False):
-    exe = root / "TLauncher.exe"
+    exe = launcher_executable(root)
     if not exe.is_file():
         raise NotFoundError(f"TLauncher.exe is missing from {root}")
     if running is None:
