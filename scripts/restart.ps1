@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $baseUrl = 'http://127.0.0.1:8765'
-$pythonw = Join-Path $PSScriptRoot '.venv\Scripts\pythonw.exe'
-$launcher = Join-Path $PSScriptRoot 'launcher.py'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+$pythonw = Join-Path $projectRoot '.venv\Scripts\pythonw.exe'
+$launcher = Join-Path $projectRoot 'launcher.py'
 
 function Get-ListenerId {
     # Match the local listening socket, excluding established connections.
@@ -32,7 +33,7 @@ try {
             throw 'Another application owns port 8765. Close it before starting ModSwitch.'
         }
         $reported = Invoke-RestMethod "$baseUrl/api/instance" -TimeoutSec 5
-        if ($reported.directory -ne $PSScriptRoot) { throw 'Close the other ModSwitch installation first.' }
+        if ($reported.directory -ne $projectRoot) { throw 'Close the other ModSwitch installation first.' }
         $jobs = Invoke-RestMethod "$baseUrl/api/jobs" -TimeoutSec 5
         if ($jobs | Where-Object status -eq 'running') {
             throw 'A modpack is importing. Let it finish, then reopen ModSwitcher.bat.'
@@ -50,14 +51,14 @@ try {
     }
     if (Get-ListenerId) { throw 'Port 8765 is still occupied.' }
     Write-Host 'Starting the updated ModSwitch...'
-    $fresh = Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $launcher) -WorkingDirectory $PSScriptRoot -PassThru
+    $fresh = Start-Process -FilePath $pythonw -ArgumentList ('"{0}"' -f $launcher) -WorkingDirectory $projectRoot -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(20)
     do {
-        if ($fresh.HasExited) { throw "ModSwitch exited during startup. See $PSScriptRoot\.runtime\launcher.log." }
+        if ($fresh.HasExited) { throw "ModSwitch exited during startup. See $projectRoot\.runtime\launcher.log." }
         if ((Get-ListenerId) -eq $fresh.Id) { exit 0 }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw "The fresh server did not start listening within 20 seconds. See $PSScriptRoot\.runtime\launcher.log."
+    throw "The fresh server did not start listening within 20 seconds. See $projectRoot\.runtime\launcher.log."
 } catch {
     [Console]::Error.WriteLine("ModSwitch: " + $_.Exception.Message)
     exit 1
