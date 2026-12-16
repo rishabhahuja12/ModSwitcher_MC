@@ -10,7 +10,8 @@ Switch Minecraft modpacks on Windows and open TLauncher with the matching instal
 
 | Option | Where to start |
 | --- | --- |
-| Windows x64 executable | [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases), when a binary is published |
+| Windows x64 installer | [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases) — download `ModSwitch-Setup-x64.exe` |
+| Portable Windows build | [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases) — download `ModSwitch-Windows-x64.exe` |
 | Run from source | [Windows setup guide](docs/windows.md#run-from-source) |
 | Build or contribute | [Development and releases](docs/development.md) |
 

@@ -13,7 +13,7 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
 def configure_packaged_app():
-    """Store first-run choices outside the executable."""
+    """Collect the game paths once, then keep them outside the installed app."""
     if not getattr(sys, "frozen", False) or "--self-check" in sys.argv:
         return True
     if os.environ.get("MODSWITCH_MC_ROOT") and "--setup" not in sys.argv:
@@ -27,40 +27,136 @@ def configure_packaged_app():
                                if key in {"MODSWITCH_MC_ROOT", "MODSWITCH_TLAUNCHER_EXE"}})
             return True
 
-    import pywintypes
-    import win32con
-    import win32gui
-    from win32com.shell import shell, shellcon
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
 
     initial = Path(os.environ.get("APPDATA", Path.home())) / ".minecraft"
-    keep_default = initial.is_dir() and win32gui.MessageBox(
-        0, f"Use this Minecraft folder?\n\n{initial}",
-        "ModSwitch setup", win32con.MB_YESNO | win32con.MB_ICONQUESTION,
-    ) == win32con.IDYES
-    if keep_default:
-        root = initial
-    else:
-        pidl, *_ = shell.SHBrowseForFolder(0, None, "Select the Minecraft folder used by TLauncher",
-                                          shellcon.BIF_RETURNONLYFSDIRS)
-        if not pidl:
-            return False
-        root = Path(shell.SHGetPathFromIDListW(pidl))
+    game_path = tk.StringVar(value=str(initial if initial.is_dir() else ""))
+    launcher_default = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "TLauncher" / "TLauncher.exe"
+    launcher_x86 = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "TLauncher" / "TLauncher.exe"
+    detected_launcher = next((candidate for candidate in (initial / "TLauncher.exe", launcher_default, launcher_x86)
+                              if candidate.is_file()), None)
+    launcher_path = tk.StringVar(value=str(detected_launcher) if detected_launcher else "")
+    result = {"accepted": False}
 
-    data = {"MODSWITCH_MC_ROOT": str(root)}
-    if not (root / "TLauncher.exe").is_file() and win32gui.MessageBox(
-        0, "Would you like to locate TLauncher.exe now?", "ModSwitch setup",
-        win32con.MB_YESNO | win32con.MB_ICONQUESTION,
-    ) == win32con.IDYES:
-        try:
-            exe, _, _ = win32gui.GetOpenFileNameW(
-                Title="Select TLauncher.exe", Filter="Windows executable\0*.exe\0",
-                Flags=win32con.OFN_FILEMUSTEXIST | win32con.OFN_NOCHANGEDIR,
-            )
-        except pywintypes.error as exc:
-            if exc.winerror:
-                raise
-        else:
-            data["MODSWITCH_TLAUNCHER_EXE"] = exe
+    root_window = tk.Tk()
+    root_window.title("Set up ModSwitch")
+    root_window.geometry("700x520")
+    root_window.minsize(620, 480)
+    root_window.configure(bg="#f5f6f8")
+    root_window.resizable(True, True)
+    root_window.columnconfigure(0, weight=1)
+    root_window.rowconfigure(1, weight=1)
+    try:
+        root_window.tk.call("tk", "scaling", 1.15)
+    except tk.TclError:
+        pass
+
+    style = ttk.Style(root_window)
+    if "vista" in style.theme_names():
+        style.theme_use("vista")
+    style.configure("Page.TFrame", background="#ffffff")
+    style.configure("Title.TLabel", background="#ffffff", foreground="#15191e", font=("Segoe UI", 21, "bold"))
+    style.configure("Body.TLabel", background="#ffffff", foreground="#5d6670", font=("Segoe UI", 10))
+    style.configure("Section.TLabel", background="#ffffff", foreground="#20262d", font=("Segoe UI", 10, "bold"))
+    style.configure("Hint.TLabel", background="#ffffff", foreground="#6d7680", font=("Segoe UI", 9))
+    style.configure("Continue.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 9))
+
+    banner = ttk.Frame(root_window, padding=(32, 24, 32, 18), style="Page.TFrame")
+    banner.grid(row=0, column=0, sticky="ew")
+    ttk.Label(banner, text="MODSWITCH   /   FIRST RUN", style="Hint.TLabel").pack(anchor="w", pady=(0, 13))
+    ttk.Label(banner, text="Choose your game folders", style="Title.TLabel").pack(anchor="w")
+    ttk.Label(banner, text="We’ll use these locations to manage your mod profiles and open TLauncher.",
+              style="Body.TLabel", wraplength=620).pack(anchor="w", pady=(8, 0))
+
+    page = ttk.Frame(root_window, padding=(32, 22, 32, 22), style="Page.TFrame")
+    page.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 18))
+    page.columnconfigure(0, weight=1)
+    ttk.Label(page, text="Minecraft game directory", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+    ttk.Label(page, text="Select the .minecraft folder used by your TLauncher installation.",
+              style="Hint.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 8))
+    game_entry = ttk.Entry(page, textvariable=game_path)
+    game_entry.grid(row=2, column=0, sticky="ew", ipady=6)
+    status = ttk.Label(page, text="", style="Hint.TLabel")
+    status.grid(row=3, column=0, sticky="w", pady=(5, 18))
+
+    ttk.Label(page, text="TLauncher executable", style="Section.TLabel").grid(row=4, column=0, sticky="w")
+    ttk.Label(page, text="Optional if TLauncher.exe is inside your selected game directory.",
+              style="Hint.TLabel").grid(row=5, column=0, sticky="w", pady=(4, 8))
+    launcher_entry = ttk.Entry(page, textvariable=launcher_path)
+    launcher_entry.grid(row=6, column=0, sticky="ew", ipady=6)
+    launcher_status = ttk.Label(page, text="", style="Hint.TLabel")
+    launcher_status.grid(row=7, column=0, sticky="w", pady=(5, 0))
+
+    footer = ttk.Frame(root_window, padding=(26, 0, 26, 22), style="Page.TFrame")
+    footer.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 18))
+    footer.columnconfigure(0, weight=1)
+    ttk.Label(footer, text="Your selection is saved on this PC and can be changed later.",
+              style="Hint.TLabel").grid(row=0, column=0, sticky="w")
+    continue_button = ttk.Button(footer, text="Continue", style="Continue.TButton")
+    continue_button.grid(row=0, column=1, sticky="e", padx=(12, 0))
+
+    def update_status(*_):
+        selected = Path(game_path.get()).expanduser()
+        valid = bool(game_path.get().strip()) and selected.is_dir()
+        status.configure(text=("Folder found" if valid else "Choose an existing Minecraft folder."))
+        launcher = Path(launcher_path.get()).expanduser() if launcher_path.get().strip() else selected / "TLauncher.exe"
+        launcher_status.configure(text=(f"Found: {launcher}" if launcher.is_file() else
+                                        "No executable selected. You can set it later in the game folder."))
+        continue_button.configure(state="normal" if valid else "disabled")
+
+    def browse_game():
+        selected = filedialog.askdirectory(parent=root_window, title="Select the Minecraft game directory",
+                                           initialdir=game_path.get() or str(Path.home()), mustexist=True)
+        if selected:
+            game_path.set(selected)
+            adjacent = Path(selected) / "TLauncher.exe"
+            launcher_path.set(str(adjacent) if adjacent.is_file() else "")
+
+    def browse_launcher():
+        selected = filedialog.askopenfilename(parent=root_window, title="Select TLauncher.exe",
+                                              initialdir=str(Path.home()),
+                                              filetypes=(("TLauncher executable", "TLauncher.exe"),
+                                                         ("Windows applications", "*.exe")))
+        if selected:
+            launcher_path.set(selected)
+
+    ttk.Button(page, text="Browse…", command=browse_game).grid(row=2, column=1, padx=(10, 0), ipady=3)
+    ttk.Button(page, text="Browse…", command=browse_launcher).grid(row=6, column=1, padx=(10, 0), ipady=3)
+
+    def finish():
+        selected = Path(game_path.get()).expanduser().resolve()
+        if not selected.is_dir():
+            messagebox.showerror("Folder not found", "Choose an existing Minecraft folder to continue.", parent=root_window)
+            return
+        data = {"MODSWITCH_MC_ROOT": str(selected)}
+        exe_text = launcher_path.get().strip()
+        if exe_text:
+            executable = Path(exe_text).expanduser().resolve()
+            if not executable.is_file() or executable.suffix.casefold() != ".exe":
+                messagebox.showerror("TLauncher not found", "Select an existing TLauncher .exe file, or clear the field to use the game folder.", parent=root_window)
+                return
+            data["MODSWITCH_TLAUNCHER_EXE"] = str(executable)
+        elif (selected / "TLauncher.exe").is_file():
+            data["MODSWITCH_TLAUNCHER_EXE"] = str(selected / "TLauncher.exe")
+        result.update(accepted=True, data=data)
+        root_window.destroy()
+
+    continue_button.configure(command=finish)
+    root_window.bind("<Return>", lambda _event: finish() if str(continue_button['state']) != "disabled" else None)
+    root_window.bind("<Escape>", lambda _event: root_window.destroy())
+    root_window.update_idletasks()
+    width, height = root_window.winfo_width(), root_window.winfo_height()
+    x = (root_window.winfo_screenwidth() - width) // 2
+    y = (root_window.winfo_screenheight() - height) // 2
+    root_window.geometry(f"{width}x{height}+{x}+{y}")
+    game_path.trace_add("write", update_status)
+    launcher_path.trace_add("write", update_status)
+    update_status()
+    root_window.mainloop()
+    if not result["accepted"]:
+        return False
+    data = result["data"]
 
     settings.parent.mkdir(parents=True, exist_ok=True)
     temporary = settings.with_suffix(".part")

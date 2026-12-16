@@ -1,10 +1,10 @@
 # Windows setup and use
 
-## Use the portable executable
+## Install ModSwitch
 
-When a binary is available on [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases), download and run ModSwitch-Windows-x64.exe. It bundles Python and needs Edge WebView2 or Microsoft Edge.
+Download `ModSwitch-Setup-x64.exe` from [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases). The setup wizard lets you choose the install folder, creates a Start Menu shortcut, offers an optional desktop shortcut, and registers an uninstaller. It installs per user and does not need administrator access. The installer can offer to launch ModSwitch when setup finishes.
 
-Select the Minecraft directory used by TLauncher on first launch. If TLauncher is installed elsewhere, select its executable when prompted. Run the executable with --setup after closing the app to change that selection.
+On first launch, choose the `.minecraft` directory used by TLauncher. If TLauncher is installed separately, browse to `TLauncher.exe` too. These choices are saved in your Windows profile and can be changed by launching ModSwitch with `--setup`. The portable `ModSwitch-Windows-x64.exe` is also available for users who do not want an installer. Both builds bundle Python and need Edge WebView2 or Microsoft Edge.
 
 ## Run from source
 

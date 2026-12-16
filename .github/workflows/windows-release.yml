@@ -20,6 +20,8 @@ jobs:
           architecture: x64
       - name: Install packaging dependencies
         run: python -m pip install -r requirements.txt -r packaging/requirements.txt
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
       - name: Build
         run: ./packaging/build-windows.ps1
       - name: Check the packaged executable
@@ -38,6 +40,7 @@ jobs:
           name: ModSwitch-Windows-x64
           path: |
             dist/ModSwitch-Windows-x64.exe
+            dist/ModSwitch-Setup-x64.exe
             dist/THIRD-PARTY-NOTICES.txt
             LICENSE
           if-no-files-found: error
@@ -53,9 +56,14 @@ jobs:
         with:
           name: ModSwitch-Windows-x64
           path: release
-      - name: Create a draft GitHub Release
+      - name: Create or update the draft GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
-          release/dist/ModSwitch-Windows-x64.exe release/dist/THIRD-PARTY-NOTICES.txt release/LICENSE
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            release/dist/ModSwitch-Setup-x64.exe \
+            release/dist/ModSwitch-Windows-x64.exe \
+            release/dist/THIRD-PARTY-NOTICES.txt \
+            release/LICENSE
