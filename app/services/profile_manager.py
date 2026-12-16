@@ -165,7 +165,15 @@ class ProfileManager:
         state_file: Path,
         running_checker: Optional[Callable[[Path], bool]] = None,
     ) -> None:
-        self.mc_root = Path(mc_root)
+        # Resolve Windows junctions once, before later directory checks. In
+        # particular, roaming .minecraft may be a junction to another drive;
+        # probing the alias repeatedly can raise WinError 448 on some systems.
+        try:
+            self.mc_root = Path(mc_root).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise OSError(f"Minecraft folder is not accessible: {mc_root}") from exc
+        if not self.mc_root.is_dir():
+            raise NotADirectoryError(f"Minecraft folder is not a directory: {self.mc_root}")
         self.profiles_dir = Path(profiles_dir)
         self.state_file = Path(state_file)
         self.journal = self.state_file.with_suffix(".switch-journal")
@@ -405,10 +413,13 @@ class ProfileManager:
         loader: str = "NeoForge",
         source: str = "snapshot",
         tracked_assets: Optional[dict[str, list[str]]] = None,
+        *,
+        tlauncher_version: Optional[str] = None,
     ) -> ProfileInfo:
         """Bind whatever is currently in .minecraft as an active profile without moving files."""
         with self._lock:
             self._assert_no_recovery()
+            self._assert_minecraft_closed()
             state = self._read_state()
             if state.get("active_profile_id") is not None:
                 raise ConflictError("Another profile is already active. Turn it off before snapshotting.")
@@ -434,6 +445,8 @@ class ProfileManager:
                 "created_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
                 "tracked_assets": tracked_assets,
             }
+            if tlauncher_version is not None:
+                state["profiles"][pid]["tlauncher_version"] = tlauncher_version
             state["active_profile_id"] = pid
             self._write_state(state)
             return next(p for p in self.list_profiles() if p.id == pid)

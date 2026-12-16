@@ -1,5 +1,6 @@
 """Integration with the local TLauncher installation."""
 import os
+import json
 import re
 import subprocess
 import tempfile
@@ -12,12 +13,51 @@ from app.services.profile_manager import NotFoundError
 VERSION_SETTING = re.compile(rb"(?m)^login\.version\.game=[^\r\n]*")
 
 
+def _resolved_file(path: Path):
+    """Resolve junctions before file checks so blocked mount points do not escape."""
+    try:
+        resolved = path.expanduser().resolve(strict=True)
+        return resolved if resolved.is_file() else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def available_versions(root: Path) -> list[str]:
     versions = root / "versions"
     if not versions.is_dir():
         return []
-    return sorted(p.name for p in versions.iterdir()
-                  if p.is_dir() and (p / (p.name + ".json")).is_file())
+    return sorted((p.name for p in versions.iterdir()
+                   if p.is_dir() and re.fullmatch(r"[a-zA-Z0-9 ._+-]{1,120}", p.name)
+                   and (p / (p.name + ".json")).is_file()), key=str.casefold)
+
+
+def version_details(root: Path, version: str) -> dict[str, str]:
+    """Describe a validated launcher entry without guessing from loader build numbers."""
+    folder = root / "versions" / version
+
+    def read_metadata(filename):
+        try:
+            metadata = json.loads((folder / filename).read_text(encoding="utf-8-sig"))
+            return metadata if isinstance(metadata, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    main = read_metadata(version + ".json")
+    extra = read_metadata("TLauncherAdditional.json")
+    named = re.fullmatch(r"(neoforge|forge|fabric|quilt|optifine)[ -](.+)", version, re.I)
+    numeric = r"\d+(?:\.\d+){1,2}(?:-[a-zA-Z0-9.]+)?"
+    loader = {"neoforge": "NeoForge", "optifine": "OptiFine"}.get(
+        named[1].lower(), named[1].title()) if named else "Custom"
+    if re.fullmatch(numeric, version):
+        loader = "Vanilla"
+    candidates = [main.get("inheritsFrom"), main.get("jar"), extra.get("jar")]
+    if loader == "Vanilla":
+        candidates.append(version)
+    elif named and " " in version:
+        candidates.append(named[2])
+    minecraft = next((value for value in candidates
+                      if isinstance(value, str) and re.fullmatch(numeric, value)), "Unknown")
+    return {"mc_version": minecraft, "loader": loader, "tlauncher_version": version}
 
 
 def installed_version(root: Path, loader: str, minecraft: str, override=None):
@@ -31,18 +71,25 @@ def installed_version(root: Path, loader: str, minecraft: str, override=None):
 
 def launcher_executable(root: Path) -> Path:
     override = os.environ.get("MODSWITCH_TLAUNCHER_EXE")
-    return Path(override).expanduser().resolve() if override else root / "TLauncher.exe"
+    return Path(override).expanduser() if override else root / "TLauncher.exe"
+
+
+def launcher_installed(root: Path) -> bool:
+    return _resolved_file(launcher_executable(root)) is not None
 
 
 def launcher_properties(root: Path) -> Path:
     override = os.environ.get("MODSWITCH_TLAUNCHER_PROPERTIES")
     if override:
-        return Path(override).expanduser().resolve()
+        path = Path(override).expanduser()
+        return _resolved_file(path) or path
     nearby = root.parent / ".tlauncher" / "tlauncher-2.0.properties"
     roaming = os.environ.get("APPDATA")
-    if nearby.is_file() or not roaming:
-        return nearby
-    return Path(roaming) / ".tlauncher" / nearby.name
+    resolved_nearby = _resolved_file(nearby)
+    if resolved_nearby is not None or not roaming:
+        return resolved_nearby or nearby
+    roaming_path = Path(roaming) / ".tlauncher" / nearby.name
+    return _resolved_file(roaming_path) or roaming_path
 
 
 def can_select_version(root: Path) -> bool:
@@ -84,8 +131,8 @@ def launcher_window(focus=False):
 
 
 def open_tlauncher(root, version, *, running=None, require_selection=False):
-    exe = launcher_executable(root)
-    if not exe.is_file():
+    exe = _resolved_file(launcher_executable(root))
+    if exe is None:
         raise NotFoundError(f"TLauncher.exe is missing from {root}")
     if running is None:
         running = launcher_running()
@@ -94,7 +141,9 @@ def open_tlauncher(root, version, *, running=None, require_selection=False):
                 "TLauncher is already open. Select the Minecraft version and loader for your pack there."}
     props = launcher_properties(root)
     synced = False
-    if version and props.is_file() and re.fullmatch(r"[a-zA-Z0-9 ._+-]+", version):
+    resolved_props = _resolved_file(props)
+    if version and resolved_props is not None and re.fullmatch(r"[a-zA-Z0-9 ._+-]+", version):
+        props = resolved_props
         raw = props.read_bytes()
         data, count = VERSION_SETTING.subn(
                               b"login.version.game=" + version.encode("ascii"), raw)

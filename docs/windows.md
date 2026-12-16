@@ -2,9 +2,9 @@
 
 ## Install ModSwitch
 
-Download `ModSwitch-Setup-x64.exe` from [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases). The setup wizard lets you choose the install folder, creates a Start Menu shortcut, offers an optional desktop shortcut, and registers an uninstaller. It installs per user and does not need administrator access. The installer can offer to launch ModSwitch when setup finishes.
+Download `ModSwitch-Setup-x64.exe` from [GitHub Releases](https://github.com/rishabhahuja12/ModSwitcher_MC/releases). The setup wizard first asks for the `.minecraft` folder, then defaults the ModSwitch install folder to the same drive. You can change either path. It also offers an optional TLauncher executable, creates a Start Menu shortcut, offers a desktop shortcut, and registers an uninstaller. It installs per user and does not need administrator access.
 
-On first launch, choose the `.minecraft` directory used by TLauncher. If TLauncher is installed separately, browse to `TLauncher.exe` too. These choices are saved in your Windows profile and can be changed by launching ModSwitch with `--setup`. The portable `ModSwitch-Windows-x64.exe` is also available for users who do not want an installer. Both builds bundle Python and need Edge WebView2 or Microsoft Edge.
+The setup saves these choices in your Windows profile and launches ModSwitch when it finishes. The portable `ModSwitch-Windows-x64.exe` is also available; it asks for the `.minecraft` folder on first launch. Both builds bundle Python and need Edge WebView2 or Microsoft Edge.
 
 ## Run from source
 
@@ -22,7 +22,7 @@ The source edition defaults to %APPDATA%\.minecraft. For a custom directory, sta
 
 ## Use profiles
 
-- **Save current setup** records the active setup as a profile. **Import pack** accepts supported archives and folders. Online imports require access to the pack's file hosts.
+- Existing mods appear as **Current Minecraft setup** on first launch. To make that setup switchable, choose **Save current setup** and select the matching installed TLauncher version. **Import pack** accepts supported archives and folders. Online imports require access to the pack's file hosts.
 - **Switch & open TLauncher** requires Minecraft and TLauncher to be closed, the matching loader to be installed, and TLauncher to have been run once to create its settings. Start Minecraft from TLauncher after it opens.
 - **Restore previous setup** appears if a switch was interrupted. Restore the files before launching Minecraft.
 

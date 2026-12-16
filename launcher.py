@@ -7,161 +7,255 @@ import socket
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
+
+def existing_directory(path):
+    """Return an accessible, resolved directory, including through Windows junctions."""
+    try:
+        resolved = Path(path).expanduser().resolve(strict=True)
+        return resolved if resolved.is_dir() else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def resolved_file(path):
+    """Return an accessible, resolved file path, or None for blocked paths."""
+    try:
+        resolved = Path(path).expanduser().resolve(strict=True)
+        return resolved if resolved.is_file() else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def existing_file(path):
+    return resolved_file(path) is not None
+
+
+def write_settings(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".part")
+    temporary.write_text(json.dumps(data), encoding="utf-8")
+    temporary.replace(path)
+
+
+def pick_path_dialog(title, initial_folder, *, folders=True):
+    """Show the Windows Common Item Dialog for a folder or executable."""
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("Data1", ctypes.c_uint32), ("Data2", ctypes.c_uint16),
+                    ("Data3", ctypes.c_uint16), ("Data4", ctypes.c_ubyte * 8)]
+
+    class FilterSpec(ctypes.Structure):
+        _fields_ = [("name", wintypes.LPCWSTR), ("pattern", wintypes.LPCWSTR)]
+
+    def guid(value):
+        return GUID.from_buffer_copy(uuid.UUID(value).bytes_le)
+
+    def method(pointer, index, result, *arguments):
+        table = ctypes.cast(pointer, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(result, ctypes.c_void_p, *arguments)(table[index])
+
+    # WinDLL returns HRESULTs to this code; OleDLL would raise before we can
+    # recognize the normal ERROR_CANCELLED result from the dialog.
+    ole32 = ctypes.WinDLL("ole32")
+    shell32 = ctypes.WinDLL("shell32")
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoCreateInstance.argtypes = [ctypes.POINTER(GUID), ctypes.c_void_p,
+                                       wintypes.DWORD, ctypes.POINTER(GUID),
+                                       ctypes.POINTER(ctypes.c_void_p)]
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+    ole32.CoTaskMemFree.restype = None
+    set_thread_dpi = ctypes.windll.user32.SetThreadDpiAwarenessContext
+    set_thread_dpi.argtypes = [ctypes.c_void_p]
+    set_thread_dpi.restype = ctypes.c_void_p
+    previous_dpi = set_thread_dpi(ctypes.c_void_p(-4))  # Per Monitor V2
+    initialized = ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
+    should_uninitialize = initialized in (0, 1)
+    dialog = ctypes.c_void_p()
+    shell_item = ctypes.c_void_p()
+    result_item = ctypes.c_void_p()
+    display_name = wintypes.LPWSTR()
+    try:
+        clsid = guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")
+        iid = guid("D57C7288-D4AD-4768-BE02-9D969532D960")
+        hr = ole32.CoCreateInstance(ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(dialog))
+        if hr < 0:
+            raise OSError(f"Windows folder picker could not start (0x{hr & 0xffffffff:08X}).")
+
+        get_options = method(dialog, 10, ctypes.c_long, ctypes.POINTER(wintypes.DWORD))
+        set_options = method(dialog, 9, ctypes.c_long, wintypes.DWORD)
+        set_title = method(dialog, 17, ctypes.c_long, wintypes.LPCWSTR)
+        show = method(dialog, 3, ctypes.c_long, wintypes.HWND)
+        get_result = method(dialog, 20, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))
+        options = wintypes.DWORD()
+        get_options(dialog, ctypes.byref(options))
+        # FORCEFILESYSTEM | PATHMUSTEXIST | NOCHANGEDIR | DONTADDTORECENT
+        flags = 0x40 | 0x800 | 0x8 | 0x02000000
+        hr = set_options(dialog, options.value | flags | (0x20 if folders else 0x1000))
+        if hr < 0:
+            raise OSError(f"Windows folder picker options failed (0x{hr & 0xffffffff:08X}).")
+        set_title(dialog, title)
+        client = guid("b82a0ec1-4e60-442d-a59b-d0ec0f849633" if folders else
+                      "db319e6e-dd58-4919-a4d9-4fc461ac461c")
+        method(dialog, 24, ctypes.c_long, ctypes.POINTER(GUID))(dialog, ctypes.byref(client))
+        if not folders:
+            filters = (FilterSpec * 2)(FilterSpec("TLauncher executable", "TLauncher.exe"),
+                                       FilterSpec("Windows applications", "*.exe"))
+            method(dialog, 4, ctypes.c_long, wintypes.UINT,
+                   ctypes.POINTER(FilterSpec))(dialog, len(filters), filters)
+
+        if initial_folder:
+            shell_iid = guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")
+            create_item = shell32.SHCreateItemFromParsingName
+            create_item.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p, ctypes.POINTER(GUID),
+                                   ctypes.POINTER(ctypes.c_void_p)]
+            create_item.restype = ctypes.c_long
+            hr = create_item(str(initial_folder), None, ctypes.byref(shell_iid), ctypes.byref(shell_item))
+            if hr >= 0:
+                # SetFolder overrides the shell's remembered location.
+                hr = method(dialog, 12, ctypes.c_long, ctypes.c_void_p)(dialog, shell_item)
+            if hr < 0:
+                raise OSError(f"Windows could not open the starting folder (0x{hr & 0xffffffff:08X}).")
+
+        hr = show(dialog, None)
+        if hr == -2147023673:  # HRESULT_FROM_WIN32(ERROR_CANCELLED)
+            return None
+        if hr < 0:
+            raise OSError(f"Windows folder picker failed (0x{hr & 0xffffffff:08X}).")
+        hr = get_result(dialog, ctypes.byref(result_item))
+        if hr < 0:
+            raise OSError(f"Windows could not read the selected folder (0x{hr & 0xffffffff:08X}).")
+        get_name = method(result_item, 5, ctypes.c_long, ctypes.c_uint32,
+                          ctypes.POINTER(wintypes.LPWSTR))
+        hr = get_name(result_item, 0x80058000, ctypes.byref(display_name))  # SIGDN_FILESYSPATH
+        if hr < 0:
+            raise OSError(f"Windows could not read the selected folder path (0x{hr & 0xffffffff:08X}).")
+        return display_name.value
+    finally:
+        if display_name:
+            ole32.CoTaskMemFree(display_name)
+        for pointer in (result_item, shell_item, dialog):
+            if pointer:
+                method(pointer, 2, ctypes.c_ulong)(pointer)
+        if should_uninitialize:
+            ole32.CoUninitialize()
+        if previous_dpi:
+            set_thread_dpi(previous_dpi)
+
+
 def configure_packaged_app():
     """Collect the game paths once, then keep them outside the installed app."""
-    if not getattr(sys, "frozen", False) or "--self-check" in sys.argv:
+    if (not getattr(sys, "frozen", False) or "--self-check" in sys.argv
+            or "--self-check-default-minecraft" in sys.argv):
         return True
-    if os.environ.get("MODSWITCH_MC_ROOT") and "--setup" not in sys.argv:
-        return True
+    configured_root = os.environ.get("MODSWITCH_MC_ROOT")
+    if configured_root and "--setup" not in sys.argv:
+        resolved_root = existing_directory(configured_root)
+        if resolved_root is not None:
+            os.environ["MODSWITCH_MC_ROOT"] = str(resolved_root)
+            return True
+        # A stale setting may point at an inaccessible junction. Let setup
+        # ask for the actual target folder instead of passing that alias on.
+        os.environ.pop("MODSWITCH_MC_ROOT", None)
 
     settings = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "ModSwitch" / "setup.json"
-    if settings.is_file() and "--setup" not in sys.argv:
-        data = json.loads(settings.read_text(encoding="utf-8"))
-        if Path(data["MODSWITCH_MC_ROOT"]).is_dir():
-            os.environ.update({key: value for key, value in data.items()
-                               if key in {"MODSWITCH_MC_ROOT", "MODSWITCH_TLAUNCHER_EXE"}})
-            return True
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError, TypeError):
+        data = {}
 
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+    # Inno Setup writes these staging files after collecting both locations.
+    # Import them into the normal per-user settings file on the first app launch.
+    staged_root = settings.with_name("minecraft-root.txt")
+    staged_launcher = settings.with_name("tlauncher-exe.txt")
+    try:
+        staged_value = staged_root.read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        staged_value = ""
+    staged_directory = existing_directory(staged_value) if staged_value else None
+    if staged_directory is not None:
+        data["MODSWITCH_MC_ROOT"] = str(staged_directory)
+        try:
+            staged_executable = staged_launcher.read_text(encoding="utf-8-sig").strip()
+        except OSError:
+            staged_executable = ""
+        resolved_executable = resolved_file(staged_executable) if staged_executable else None
+        if resolved_executable is not None and resolved_executable.suffix.casefold() == ".exe":
+            data["MODSWITCH_TLAUNCHER_EXE"] = str(resolved_executable)
+        else:
+            data.pop("MODSWITCH_TLAUNCHER_EXE", None)
+        try:
+            write_settings(settings, data)
+            staged_root.unlink(missing_ok=True)
+            staged_launcher.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    saved_root = existing_directory(data.get("MODSWITCH_MC_ROOT", ""))
+    if "--setup" not in sys.argv and saved_root is not None:
+        data["MODSWITCH_MC_ROOT"] = str(saved_root)
+        saved_exe = data.pop("MODSWITCH_TLAUNCHER_EXE", None)
+        launcher_exe = resolved_file(saved_exe) if isinstance(saved_exe, str) else None
+        if launcher_exe is None or launcher_exe.suffix.casefold() != ".exe":
+            launcher_exe = resolved_file(saved_root / "TLauncher.exe")
+        if launcher_exe is not None:
+            data["MODSWITCH_TLAUNCHER_EXE"] = str(launcher_exe)
+        env_data = {key: value for key, value in data.items()
+                    if key in {"MODSWITCH_MC_ROOT", "MODSWITCH_TLAUNCHER_EXE"} and isinstance(value, str)}
+        os.environ.update(env_data)
+        return True
+
+    import win32con
+    import win32gui
 
     initial = Path(os.environ.get("APPDATA", Path.home())) / ".minecraft"
-    game_path = tk.StringVar(value=str(initial if initial.is_dir() else ""))
+    initial_root = saved_root or existing_directory(initial)
+    if initial_root and win32gui.MessageBoxW(
+            0, f"Use this Minecraft folder?\n\n{initial_root}",
+            "ModSwitch setup", win32con.MB_YESNO | win32con.MB_ICONQUESTION) == win32con.IDYES:
+        selected_root = initial_root
+    else:
+        appdata = Path(os.environ.get("APPDATA", Path.home()))
+        initial_folder = existing_directory(appdata / ".minecraft") or existing_directory(appdata)
+        try:
+            chosen = pick_path_dialog("Select the .minecraft folder used by TLauncher", initial_folder)
+        except OSError as exc:
+            win32gui.MessageBoxW(0, str(exc), "ModSwitch setup", win32con.MB_OK | win32con.MB_ICONERROR)
+            return False
+        selected_root = existing_directory(chosen) if chosen else None
+    if selected_root is None:
+        return False
+
     launcher_default = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "TLauncher" / "TLauncher.exe"
     launcher_x86 = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "TLauncher" / "TLauncher.exe"
-    detected_launcher = next((candidate for candidate in (initial / "TLauncher.exe", launcher_default, launcher_x86)
-                              if candidate.is_file()), None)
-    launcher_path = tk.StringVar(value=str(detected_launcher) if detected_launcher else "")
-    result = {"accepted": False}
+    saved_launcher = resolved_file(data.get("MODSWITCH_TLAUNCHER_EXE", ""))
+    candidates = (saved_launcher, selected_root / "TLauncher.exe", launcher_default, launcher_x86)
+    detected_launcher = next((path for path in candidates if path is not None and existing_file(path)), None)
+    if detected_launcher is None and win32gui.MessageBoxW(
+            0, "Would you like to locate TLauncher.exe now?", "ModSwitch setup",
+            win32con.MB_YESNO | win32con.MB_ICONQUESTION) == win32con.IDYES:
+        try:
+            selected_exe = pick_path_dialog("Select TLauncher.exe", selected_root, folders=False)
+        except OSError as exc:
+            selected_exe = None
+            win32gui.MessageBoxW(0, str(exc), "ModSwitch setup",
+                                 win32con.MB_OK | win32con.MB_ICONWARNING)
+        detected_launcher = resolved_file(selected_exe) if selected_exe else None
 
-    root_window = tk.Tk()
-    root_window.title("Set up ModSwitch")
-    root_window.geometry("700x520")
-    root_window.minsize(620, 480)
-    root_window.configure(bg="#f5f6f8")
-    root_window.resizable(True, True)
-    root_window.columnconfigure(0, weight=1)
-    root_window.rowconfigure(1, weight=1)
-    try:
-        root_window.tk.call("tk", "scaling", 1.15)
-    except tk.TclError:
-        pass
-
-    style = ttk.Style(root_window)
-    if "vista" in style.theme_names():
-        style.theme_use("vista")
-    style.configure("Page.TFrame", background="#ffffff")
-    style.configure("Title.TLabel", background="#ffffff", foreground="#15191e", font=("Segoe UI", 21, "bold"))
-    style.configure("Body.TLabel", background="#ffffff", foreground="#5d6670", font=("Segoe UI", 10))
-    style.configure("Section.TLabel", background="#ffffff", foreground="#20262d", font=("Segoe UI", 10, "bold"))
-    style.configure("Hint.TLabel", background="#ffffff", foreground="#6d7680", font=("Segoe UI", 9))
-    style.configure("Continue.TButton", font=("Segoe UI", 10, "bold"), padding=(18, 9))
-
-    banner = ttk.Frame(root_window, padding=(32, 24, 32, 18), style="Page.TFrame")
-    banner.grid(row=0, column=0, sticky="ew")
-    ttk.Label(banner, text="MODSWITCH   /   FIRST RUN", style="Hint.TLabel").pack(anchor="w", pady=(0, 13))
-    ttk.Label(banner, text="Choose your game folders", style="Title.TLabel").pack(anchor="w")
-    ttk.Label(banner, text="We’ll use these locations to manage your mod profiles and open TLauncher.",
-              style="Body.TLabel", wraplength=620).pack(anchor="w", pady=(8, 0))
-
-    page = ttk.Frame(root_window, padding=(32, 22, 32, 22), style="Page.TFrame")
-    page.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 18))
-    page.columnconfigure(0, weight=1)
-    ttk.Label(page, text="Minecraft game directory", style="Section.TLabel").grid(row=0, column=0, sticky="w")
-    ttk.Label(page, text="Select the .minecraft folder used by your TLauncher installation.",
-              style="Hint.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 8))
-    game_entry = ttk.Entry(page, textvariable=game_path)
-    game_entry.grid(row=2, column=0, sticky="ew", ipady=6)
-    status = ttk.Label(page, text="", style="Hint.TLabel")
-    status.grid(row=3, column=0, sticky="w", pady=(5, 18))
-
-    ttk.Label(page, text="TLauncher executable", style="Section.TLabel").grid(row=4, column=0, sticky="w")
-    ttk.Label(page, text="Optional if TLauncher.exe is inside your selected game directory.",
-              style="Hint.TLabel").grid(row=5, column=0, sticky="w", pady=(4, 8))
-    launcher_entry = ttk.Entry(page, textvariable=launcher_path)
-    launcher_entry.grid(row=6, column=0, sticky="ew", ipady=6)
-    launcher_status = ttk.Label(page, text="", style="Hint.TLabel")
-    launcher_status.grid(row=7, column=0, sticky="w", pady=(5, 0))
-
-    footer = ttk.Frame(root_window, padding=(26, 0, 26, 22), style="Page.TFrame")
-    footer.grid(row=2, column=0, sticky="ew", padx=18, pady=(0, 18))
-    footer.columnconfigure(0, weight=1)
-    ttk.Label(footer, text="Your selection is saved on this PC and can be changed later.",
-              style="Hint.TLabel").grid(row=0, column=0, sticky="w")
-    continue_button = ttk.Button(footer, text="Continue", style="Continue.TButton")
-    continue_button.grid(row=0, column=1, sticky="e", padx=(12, 0))
-
-    def update_status(*_):
-        selected = Path(game_path.get()).expanduser()
-        valid = bool(game_path.get().strip()) and selected.is_dir()
-        status.configure(text=("Folder found" if valid else "Choose an existing Minecraft folder."))
-        launcher = Path(launcher_path.get()).expanduser() if launcher_path.get().strip() else selected / "TLauncher.exe"
-        launcher_status.configure(text=(f"Found: {launcher}" if launcher.is_file() else
-                                        "No executable selected. You can set it later in the game folder."))
-        continue_button.configure(state="normal" if valid else "disabled")
-
-    def browse_game():
-        selected = filedialog.askdirectory(parent=root_window, title="Select the Minecraft game directory",
-                                           initialdir=game_path.get() or str(Path.home()), mustexist=True)
-        if selected:
-            game_path.set(selected)
-            adjacent = Path(selected) / "TLauncher.exe"
-            launcher_path.set(str(adjacent) if adjacent.is_file() else "")
-
-    def browse_launcher():
-        selected = filedialog.askopenfilename(parent=root_window, title="Select TLauncher.exe",
-                                              initialdir=str(Path.home()),
-                                              filetypes=(("TLauncher executable", "TLauncher.exe"),
-                                                         ("Windows applications", "*.exe")))
-        if selected:
-            launcher_path.set(selected)
-
-    ttk.Button(page, text="Browse…", command=browse_game).grid(row=2, column=1, padx=(10, 0), ipady=3)
-    ttk.Button(page, text="Browse…", command=browse_launcher).grid(row=6, column=1, padx=(10, 0), ipady=3)
-
-    def finish():
-        selected = Path(game_path.get()).expanduser().resolve()
-        if not selected.is_dir():
-            messagebox.showerror("Folder not found", "Choose an existing Minecraft folder to continue.", parent=root_window)
-            return
-        data = {"MODSWITCH_MC_ROOT": str(selected)}
-        exe_text = launcher_path.get().strip()
-        if exe_text:
-            executable = Path(exe_text).expanduser().resolve()
-            if not executable.is_file() or executable.suffix.casefold() != ".exe":
-                messagebox.showerror("TLauncher not found", "Select an existing TLauncher .exe file, or clear the field to use the game folder.", parent=root_window)
-                return
-            data["MODSWITCH_TLAUNCHER_EXE"] = str(executable)
-        elif (selected / "TLauncher.exe").is_file():
-            data["MODSWITCH_TLAUNCHER_EXE"] = str(selected / "TLauncher.exe")
-        result.update(accepted=True, data=data)
-        root_window.destroy()
-
-    continue_button.configure(command=finish)
-    root_window.bind("<Return>", lambda _event: finish() if str(continue_button['state']) != "disabled" else None)
-    root_window.bind("<Escape>", lambda _event: root_window.destroy())
-    root_window.update_idletasks()
-    width, height = root_window.winfo_width(), root_window.winfo_height()
-    x = (root_window.winfo_screenwidth() - width) // 2
-    y = (root_window.winfo_screenheight() - height) // 2
-    root_window.geometry(f"{width}x{height}+{x}+{y}")
-    game_path.trace_add("write", update_status)
-    launcher_path.trace_add("write", update_status)
-    update_status()
-    root_window.mainloop()
-    if not result["accepted"]:
-        return False
-    data = result["data"]
-
-    settings.parent.mkdir(parents=True, exist_ok=True)
-    temporary = settings.with_suffix(".part")
-    temporary.write_text(json.dumps(data), encoding="utf-8")
-    temporary.replace(settings)
+    data = {"MODSWITCH_MC_ROOT": str(selected_root)}
+    if detected_launcher is not None and detected_launcher.suffix.casefold() == ".exe":
+        data["MODSWITCH_TLAUNCHER_EXE"] = str(detected_launcher)
+    write_settings(settings, data)
     os.environ.update(data)
     return True
 
@@ -206,6 +300,23 @@ def open_edge_window(runtime):
 
 def main():
     global PORT, URL
+    if len(sys.argv) in (3, 4) and sys.argv[1] in ("--pick-folder-output", "--pick-launcher-output"):
+        folders = sys.argv[1] == "--pick-folder-output"
+        appdata = Path(os.environ.get("APPDATA", Path.home()))
+        start = existing_directory(sys.argv[3]) if len(sys.argv) == 4 else None
+        start = start or existing_directory(appdata / ".minecraft") or existing_directory(Path.home())
+        try:
+            title = "Select the .minecraft folder used by TLauncher" if folders else "Select TLauncher.exe"
+            selected = pick_path_dialog(title, start, folders=folders)
+            if selected:
+                selected = (existing_directory if folders else resolved_file)(selected)
+                if selected is None or (not folders and selected.suffix.casefold() != ".exe"):
+                    return 2
+                Path(sys.argv[2]).write_text(str(selected), encoding="utf-8-sig")
+        except OSError:
+            return 2
+        return
+
     if not configure_packaged_app():
         return
 
@@ -218,14 +329,18 @@ def main():
         if sys.stderr is None:
             sys.stderr = log
 
+    if "--self-check-default-minecraft" in sys.argv:
+        default_root = Path(os.environ.get("APPDATA", Path.home())) / ".minecraft"
+        resolved_root = existing_directory(default_root)
+        if resolved_root is None:
+            raise RuntimeError(f"The default Minecraft directory is not accessible: {default_root}")
+        print(f"Resolved Minecraft directory: {resolved_root}")
+        return
+
     import uvicorn
     import webview
     if "--self-check" in sys.argv:
         from app.main import app
-        from win32com.shell import shell
-
-        if not shell.SHGetPathFromIDListW:
-            raise RuntimeError("The Windows folder picker is missing.")
         uvicorn.Config(app, log_config=None).load()
         app.state.pm.get_status()
         if not (BASE_DIR / "static" / "index.html").is_file():
@@ -331,4 +446,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

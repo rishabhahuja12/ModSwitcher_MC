@@ -53,12 +53,13 @@ class SaveCurrentRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
     mc_version: str = Field(default="1.21.1", max_length=32)
     loader: str = Field(default="NeoForge", max_length=32)
+    tlauncher_version: Optional[str] = Field(default=None, max_length=120)
 
 
 class EditProfileRequest(BaseModel):
     name: str = Field(min_length=1, max_length=64)
-    mc_version: str = Field(min_length=1, max_length=32)
-    loader: str = Field(min_length=1, max_length=32)
+    mc_version: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    loader: Optional[str] = Field(default=None, min_length=1, max_length=32)
     tlauncher_version: Optional[str] = Field(default=None, max_length=120)
 
 

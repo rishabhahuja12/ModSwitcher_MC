@@ -8,7 +8,7 @@ from typing import Optional
 from fastapi import FastAPI, HTTPException, Request
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.services.discovery import discover_packs
-from app.services.tlauncher import available_versions, can_select_version, installed_version, launcher_executable, open_tlauncher, launcher_running, launcher_window
+from app.services.tlauncher import available_versions, can_select_version, installed_version, launcher_installed, open_tlauncher, launcher_running, launcher_window, version_details
 from app.services.process_guard import ProcessCheckError, game_running, process_snapshot
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -113,7 +113,7 @@ def create_app(
                         raise HTTPException(404, "Profile not found.")
                     if running or visible or busy_starting:
                         raise HTTPException(409, "Close TLauncher and finish any launcher startup before switching and opening.")
-                    if not launcher_executable(pm.mc_root).is_file():
+                    if not launcher_installed(pm.mc_root):
                         raise HTTPException(404, "TLauncher.exe is missing.")
                     if not version or not re.fullmatch(r"[a-zA-Z0-9 ._+-]+", version):
                         raise HTTPException(409, "Install the pack's loader in TLauncher or choose its exact entry in Edit.")
@@ -139,7 +139,7 @@ def create_app(
     @app.get("/api/status", response_model=SystemStatus)
     def get_status() -> SystemStatus:
         status = pm.get_status()
-        status.tlauncher_installed = launcher_executable(pm.mc_root).is_file()
+        status.tlauncher_installed = launcher_installed(pm.mc_root)
         status.tlauncher_versions = available_versions(pm.mc_root)
         status.tlauncher_configured = can_select_version(pm.mc_root)
         return status
@@ -152,14 +152,25 @@ def create_app(
         except SwitcherError as exc:
             raise HTTPException(exc.status_code, str(exc)) from exc
 
+    def selected_version(version):
+        if version not in available_versions(pm.mc_root):
+            raise HTTPException(422, "Choose an installed TLauncher version.")
+        return version_details(pm.mc_root, version)
+
     @app.patch("/api/profiles/{profile_id}", response_model=list[ProfileInfo])
     def edit_profile(profile_id: str, req: EditProfileRequest):
-        fields = {key: (value.strip() if value else None) for key, value in req.model_dump().items()}
-        if not all(fields[key] for key in ("name", "mc_version", "loader")):
-            raise HTTPException(422, "Enter a name, Minecraft version, and loader.")
-        fields["tlauncher_version"] = fields["tlauncher_version"] or None
-        if fields["tlauncher_version"] and fields["tlauncher_version"] not in available_versions(pm.mc_root):
-            raise HTTPException(422, "Choose an installed TLauncher version.")
+        fields = req.model_dump(exclude_unset=True)
+        fields["name"] = req.name.strip()
+        if not fields["name"]:
+            raise HTTPException(422, "Enter a profile name.")
+        if req.tlauncher_version:
+            fields.update(selected_version(req.tlauncher_version))
+        else:
+            for key in ("mc_version", "loader"):
+                if key in fields:
+                    fields[key] = (fields[key] or "").strip()
+                    if not fields[key]:
+                        raise HTTPException(422, "Enter a Minecraft version and loader.")
         try:
             return pm.edit_profile(profile_id, fields)
         except SwitcherError as exc:
@@ -171,12 +182,10 @@ def create_app(
 
     @app.post("/api/profiles/snapshot", response_model=ProfileInfo)
     def snapshot_current(req: SaveCurrentRequest) -> ProfileInfo:
+        version = (selected_version(req.tlauncher_version) if req.tlauncher_version else
+                   {"mc_version": req.mc_version, "loader": req.loader})
         try:
-            return pm.snapshot_current_as_active(
-                name=req.name,
-                mc_version=req.mc_version,
-                loader=req.loader,
-            )
+            return pm.snapshot_current_as_active(name=req.name, **version)
         except SwitcherError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 

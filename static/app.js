@@ -17,6 +17,7 @@ let refreshVersion = 0;
 let activityId = 0;
 let activityTimer;
 const modsVisible = () => el("tab-mods").classList.contains("active");
+const installedModCount = status => status.active_mods_count + status.disabled_mods_count;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function beginActivity(label) {
@@ -96,9 +97,9 @@ function renderStatus() {
     el("hero-active-name").textContent = s.active_profile_name;
     const pack = state.profiles.find(p => p.id === s.active_profile_id);
     el("hero-active-meta").textContent = pack ? `TLauncher · Minecraft ${pack.mc_version} · ${pack.loader}` : "";
-  } else if (s.active_mods_count > 0) {
-    el("hero-active-name").textContent = "Unsaved Mod Setup";
-    el("hero-active-meta").textContent = `${s.active_mods_count} unmanaged JARs detected — save as a profile to toggle anytime.`;
+  } else if (installedModCount(s) > 0) {
+    el("hero-active-name").textContent = "Existing Minecraft mods";
+    el("hero-active-meta").textContent = "Save current setup to keep these mods together as a profile.";
   } else {
     el("hero-active-name").textContent = "No active pack";
     el("hero-active-meta").textContent = "Choose a profile to load its mods.";
@@ -110,7 +111,8 @@ function renderStatus() {
   el("btn-launch").disabled = s.recovery_required || s.minecraft_running || Boolean(s.process_check_error) || launching || state.busy;
   el("btn-open-snapshot").disabled = s.recovery_required || Boolean(s.active_profile_id) || s.minecraft_running || Boolean(s.process_check_error);
   el("badge-profiles").textContent = state.profiles.length;
-  el("badge-mods").textContent = s.active_mods_count + s.disabled_mods_count;
+  el("badge-mods").textContent = installedModCount(s);
+  el("btn-view-installed-mods").classList.toggle("hidden", !installedModCount(s) || modsVisible());
 }
 
 function profileLaunchStatus(profile) {
@@ -132,6 +134,12 @@ function profileLaunchStatus(profile) {
 function renderProfiles() {
   const grid = el("profiles-grid");
   const q = state.profileQuery.trim().toLowerCase();
+  const status = state.status;
+  const currentName = "Current Minecraft setup";
+  const showCurrent = status && !status.active_profile_id && installedModCount(status) > 0 &&
+    currentName.toLowerCase().includes(q);
+  const canSaveCurrent = status && !state.busy && !status.recovery_required &&
+    !status.minecraft_running && !status.process_check_error;
   const filtered = state.profiles.filter(
     (p) =>
       p.name.toLowerCase().includes(q) ||
@@ -139,7 +147,7 @@ function renderProfiles() {
       p.loader.toLowerCase().includes(q)
   );
 
-  if (filtered.length === 0) {
+  if (filtered.length === 0 && !showCurrent) {
     grid.innerHTML = q ? '<div class="glass-panel empty-state">No profiles match your search.</div>' : `
       <div class="glass-panel empty-state">
         <strong>No modpack profiles yet.</strong><br />
@@ -148,7 +156,24 @@ function renderProfiles() {
     return;
   }
 
-  grid.innerHTML = filtered
+  const currentCard = showCurrent ? `
+    <article class="glass-panel profile-card is-active">
+      <div class="profile-top">
+        <div>
+          <h3 class="profile-title">${currentName}</h3>
+          <div class="profile-details">Mods already in your Minecraft folder</div>
+        </div>
+      </div>
+      <div class="profile-footer">
+        <span>${status.active_mods_count} enabled · ${status.disabled_mods_count} disabled</span>
+      </div>
+      <div class="profile-launch">
+        <button type="button" class="btn btn-ghost" data-current-action="mods">View mods</button>
+        <button type="button" class="btn btn-ghost" data-current-action="save" ${canSaveCurrent ? "" : "disabled"}>Save as profile</button>
+      </div>
+    </article>` : "";
+
+  grid.innerHTML = currentCard + filtered
     .map(
       (p) => {
         const readiness = profileLaunchStatus(p);
@@ -191,8 +216,12 @@ function renderMods() {
   });
 
   el("more-mods").classList.toggle("hidden", filtered.length <= modLimit);
+  el("mod-list-count").textContent = filtered.length > modLimit
+    ? `Showing ${modLimit} of ${filtered.length} mods`
+    : `${filtered.length} ${filtered.length === 1 ? "mod" : "mods"}`;
   if (filtered.length === 0) {
-    list.innerHTML = `<div class="glass-panel empty-state">No mods match this filter.</div>`;
+    const message = state.mods.length ? "No mods match this filter." : "No mod JARs found in this Minecraft folder.";
+    list.innerHTML = `<div class="glass-panel empty-state">${message}</div>`;
     return;
   }
 
@@ -238,6 +267,11 @@ function renderJobs() {
     return `<div><strong>${escapeHtml(j.name)}</strong> · ${escapeHtml(j.message)}${count}${eta}
       <progress class="import-progress" aria-label="Import progress" ${measurable ? `value="${j.progress}" max="${j.total}"` : ""}></progress></div>`;
   }).join("");
+}
+
+function selectTab(tab) {
+  document.querySelectorAll(".nav-btn").forEach(btn => btn.classList.toggle("active", btn.dataset.tab === tab));
+  document.querySelectorAll(".tab-panel").forEach(panel => panel.classList.toggle("active", panel.id === `tab-${tab}`));
 }
 
 async function refreshAll(profilesFromAction, modsFromAction) {
@@ -353,16 +387,15 @@ async function launchTLauncher(profileId) {
 function bindEvents() {
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      el(`tab-${btn.dataset.tab}`).classList.add("active");
+      selectTab(btn.dataset.tab);
+      renderStatus();
       if (modsVisible()) {
         el("mods-list").textContent = "Reading mod files…";
         refreshAll(state.status ? state.profiles : undefined).catch(err => showToast(err.message, "error"));
       }
     });
   });
+  el("btn-view-installed-mods").addEventListener("click", () => el("nav-mods").click());
 
   document.querySelectorAll(".pill-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -392,6 +425,9 @@ function bindEvents() {
   });
 
   el("profiles-grid").addEventListener("click", async (e) => {
+    const currentAction = e.target.closest("[data-current-action]")?.dataset.currentAction;
+    if (currentAction === "mods") return el("nav-mods").click();
+    if (currentAction === "save") return el("btn-open-snapshot").click();
     const launchBtn = e.target.closest("[data-launch-id]");
     if (launchBtn) return launchTLauncher(launchBtn.dataset.launchId);
     const editBtn = e.target.closest("[data-edit-id]");
@@ -400,17 +436,10 @@ function bindEvents() {
       const dialog = el("edit-profile");
       dialog.dataset.profileId = profile.id;
       el("edit-name").value = profile.name;
-      el("edit-mc").value = profile.mc_version;
-      el("edit-loader").value = profile.loader;
       const choices = el("edit-version");
-      choices.replaceChildren(new Option("Match the loader automatically", ""));
-      for (const version of state.status.tlauncher_versions ?? []) choices.add(new Option(version, version));
-      if (profile.tlauncher_version && !Array.from(choices.options).some(option => option.value === profile.tlauncher_version)) {
-        const missing = new Option(profile.tlauncher_version + " (missing)", profile.tlauncher_version);
-        missing.disabled = true;
-        choices.add(missing);
-      }
-      choices.value = profile.tlauncher_version || "";
+      const current = profile.tlauncher_version || `${profile.loader} / ${profile.mc_version}`;
+      choices.replaceChildren(new Option(`Keep current: ${current}`, ""));
+      for (const version of state.status?.tlauncher_versions ?? []) choices.add(new Option(version, version));
       el("edit-error").textContent = "";
       dialog.showModal();
       return;
@@ -469,9 +498,7 @@ function bindEvents() {
       const profiles = await api(`/api/profiles/${encodeURIComponent(dialog.dataset.profileId)}`, {
         method: "PATCH", body: JSON.stringify({
           name: el("edit-name").value,
-          mc_version: el("edit-mc").value,
-          loader: el("edit-loader").value,
-          tlauncher_version: el("edit-version").value || null,
+          ...(el("edit-version").value ? { tlauncher_version: el("edit-version").value } : {}),
         }),
       });
       dialog.close();
@@ -516,7 +543,25 @@ function bindEvents() {
       candidates.replaceChildren(new Option("Scan unavailable · enter a path below", ""));
     }
   });
-  el("btn-open-snapshot").addEventListener("click", () => el("modal-snapshot").classList.remove("hidden"));
+  el("btn-open-snapshot").addEventListener("click", async () => {
+    const choices = el("snapshot-version");
+    const hint = el("snapshot-version-hint");
+    const save = el("save-snapshot");
+    el("modal-snapshot").classList.remove("hidden");
+    choices.replaceChildren(new Option("Checking installed versions…", ""));
+    choices.disabled = save.disabled = true;
+    hint.textContent = "";
+    try {
+      const { tlauncher_versions: versions } = await api("/api/status");
+      choices.replaceChildren(new Option(versions.length ? "Choose a version" : "No installed versions found", ""));
+      for (const version of versions) choices.add(new Option(version, version));
+      choices.disabled = save.disabled = !versions.length;
+      if (!versions.length) hint.textContent = "Install the version your mods use in TLauncher, then reopen this form.";
+    } catch (err) {
+      choices.replaceChildren(new Option("Could not load versions", ""));
+      hint.textContent = err.message;
+    }
+  });
 
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => el(btn.dataset.close).classList.add("hidden"));
@@ -551,8 +596,7 @@ function bindEvents() {
         method: "POST",
         body: JSON.stringify({
           name: el("snapshot-name").value.trim(),
-          mc_version: el("snapshot-mc").value.trim() || "1.21.1",
-          loader: el("snapshot-loader").value.trim() || "NeoForge",
+          tlauncher_version: el("snapshot-version").value,
         }),
       });
       el("modal-snapshot").classList.add("hidden");

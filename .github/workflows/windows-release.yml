@@ -30,6 +30,7 @@ jobs:
         run: |
           $env:MODSWITCH_MC_ROOT = Join-Path $env:RUNNER_TEMP 'modswitch-check'
           $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'modswitch-local'
+          New-Item -ItemType Directory -Path $env:MODSWITCH_MC_ROOT, $env:LOCALAPPDATA -Force | Out-Null
           $process = Start-Process ./dist/ModSwitch-Windows-x64.exe -ArgumentList '--self-check' -Wait -PassThru -WindowStyle Hidden
           if ($process.ExitCode -ne 0) { throw "Packaged check failed ($($process.ExitCode))" }
           if (!(Test-Path -LiteralPath "$env:MODSWITCH_MC_ROOT/.modswitch/state.json")) {
@@ -60,10 +61,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-            release/dist/ModSwitch-Setup-x64.exe \
-            release/dist/ModSwitch-Windows-x64.exe \
-            release/dist/THIRD-PARTY-NOTICES.txt \
+          assets=(
+            release/dist/ModSwitch-Setup-x64.exe
+            release/dist/ModSwitch-Windows-x64.exe
+            release/dist/THIRD-PARTY-NOTICES.txt
             release/LICENSE
+          )
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --latest --title "ModSwitch $GITHUB_REF_NAME" --generate-notes
+          fi

@@ -62,6 +62,7 @@
           <div class="current-label">Current profile</div>
           <h1 class="hero-title" id="hero-active-name">Loading...</h1>
           <p class="hero-meta" id="hero-active-meta">Checking installed mods...</p>
+          <button type="button" class="btn btn-ghost hidden" id="btn-view-installed-mods">View installed mods</button>
         </div>
         <div class="hero-right">
           <div class="hero-counters">
@@ -106,6 +107,7 @@
           <div>
             <h2>Individual Mods</h2>
             <p class="section-desc">Manage the mods in your current setup.</p>
+            <p class="section-desc" id="mod-list-count"></p>
           </div>
           <div class="mods-controls">
             <div class="filter-pills" role="group" aria-label="Mod status filter">
@@ -170,21 +172,13 @@
       <form id="form-snapshot">
         <label class="field">
           <span>Profile Name</span>
-          <input type="text" id="snapshot-name" required placeholder="Example: Survival Pack" />
+          <input type="text" id="snapshot-name" required maxlength="64" placeholder="Example: Survival Pack" />
         </label>
-        <div class="field-row">
-          <label class="field">
-            <span>Minecraft Version</span>
-            <input type="text" id="snapshot-mc" value="1.21.1" />
-          </label>
-          <label class="field">
-            <span>Mod Loader</span>
-            <input type="text" id="snapshot-loader" value="neoforge-21.1.267" />
-          </label>
-        </div>
+        <label class="field">Installed TLauncher version<select id="snapshot-version" required></select></label>
+        <p class="modal-desc" id="snapshot-version-hint"></p>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" data-close="modal-snapshot">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save &amp; Bind</button>
+          <button type="submit" class="btn btn-primary" id="save-snapshot">Save profile</button>
         </div>
       </form>
     </div>
@@ -194,11 +188,7 @@
     <form id="form-edit">
       <div class="modal-head"><h3 id="edit-title">Edit profile</h3></div>
       <label class="field">Name<input id="edit-name" required maxlength="64" /></label>
-      <div class="field-row">
-        <label class="field">Minecraft version<input id="edit-mc" required maxlength="32" /></label>
-        <label class="field">Loader<input id="edit-loader" required maxlength="32" /></label>
-      </div>
-      <label class="field">TLauncher version<select id="edit-version"></select></label>
+      <label class="field">Installed TLauncher version<select id="edit-version"></select></label>
       <p class="modal-desc" id="edit-error" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn btn-ghost" id="cancel-edit">Cancel</button>
