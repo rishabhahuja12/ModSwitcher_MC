@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ModSwitch — Minecraft Modpack &amp; Mod Switcher</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar glass-panel">
+      <div class="brand">
+        <div>
+          <div class="brand-name">ModSwitch</div>
+          <div class="brand-sub">TLauncher profile manager</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Primary Navigation">
+        <button class="nav-btn active" data-tab="profiles" id="nav-profiles">
+          <span class="nav-dot"></span>
+          <span>Modpack Profiles</span>
+          <span class="nav-badge" id="badge-profiles">0</span>
+        </button>
+        <button class="nav-btn" data-tab="mods" id="nav-mods">
+          <span class="nav-dot"></span>
+          <span>Individual Mods</span>
+          <span class="nav-badge" id="badge-mods">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-actions">
+        <button class="btn btn-primary" id="btn-launch" disabled>Open TLauncher</button>
+        <button class="btn btn-ghost" id="btn-open-import">
+          Import pack
+        </button>
+        <button class="btn btn-ghost" id="btn-open-snapshot">
+          Save current setup
+        </button>
+      </div>
+
+      <div class="system-stats glass-inset">
+        <div class="stat-row">
+          <span class="stat-label">Game Process</span>
+          <span class="status-pill" id="game-process-pill">Checking...</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Free RAM</span>
+          <span class="stat-val mono" id="stat-ram">--</span>
+        </div>
+        <div class="stat-row">
+          <span class="stat-label">Free Disk</span>
+          <span class="stat-val mono" id="stat-disk">--</span>
+        </div>
+        <div class="stat-path mono" id="stat-mc-root" title="Minecraft Directory">--</div>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="hero-card glass-panel">
+        <div class="hero-left">
+          <div class="current-label">Current profile</div>
+          <h1 class="hero-title" id="hero-active-name">Loading...</h1>
+          <p class="hero-meta" id="hero-active-meta">Checking installed mods...</p>
+        </div>
+        <div class="hero-right">
+          <div class="hero-counters">
+            <div class="counter-box glass-inset">
+              <div class="counter-num mono" id="hero-enabled-count">0</div>
+              <div class="counter-lbl">Active JARs</div>
+            </div>
+            <div class="counter-box glass-inset">
+              <div class="counter-num mono" id="hero-disabled-count">0</div>
+              <div class="counter-lbl">Disabled JARs</div>
+            </div>
+          </div>
+          <button class="btn btn-danger-soft" id="btn-turn-off-all" title="Turn off the active profile and empty .minecraft/mods cleanly">
+            Deactivate pack
+          </button>
+        </div>
+      </header>
+
+      <section id="recovery-banner" class="glass-panel recovery-banner hidden" aria-labelledby="recovery-title">
+        <div>
+          <h2 id="recovery-title">A pack switch was interrupted</h2>
+          <p>Close Minecraft, then restore the files from before the switch.</p>
+        </div>
+        <button type="button" class="btn btn-primary" id="restore-switch">Restore previous setup</button>
+      </section>
+
+      <section id="tab-profiles" class="tab-panel active">
+        <div class="section-header">
+          <div>
+            <h2>Modpack Profiles</h2>
+            <p class="section-desc">Activate a pack to load its mods and settings.</p>
+          </div>
+          <div class="search-wrap">
+            <input type="search" id="search-profiles" class="search-input" placeholder="Search profiles..." aria-label="Search profiles" />
+          </div>
+        </div>
+        <div id="profiles-grid" class="profiles-grid"></div>
+      </section>
+
+      <section id="tab-mods" class="tab-panel">
+        <div class="section-header">
+          <div>
+            <h2>Individual Mods</h2>
+            <p class="section-desc">Manage the mods in your current setup.</p>
+          </div>
+          <div class="mods-controls">
+            <div class="filter-pills" role="group" aria-label="Mod status filter">
+              <button class="pill-btn active" data-filter="all">All</button>
+              <button class="pill-btn" data-filter="enabled">Enabled</button>
+              <button class="pill-btn" data-filter="disabled">Disabled</button>
+            </div>
+            <input type="search" id="search-mods" class="search-input" placeholder="Search mod .jar..." aria-label="Search mods" />
+          </div>
+        </div>
+        <div id="mods-list" class="mods-list"></div>
+        <button class="btn btn-ghost hidden" id="more-mods">Show more mods</button>
+      </section>
+      <section id="activity" class="activity" aria-label="Operation status">
+        <div class="activity-line"><strong id="activity-label" role="status">Reading your profiles…</strong><span id="activity-time"></span></div>
+        <progress id="activity-bar" aria-label="Current operation"></progress>
+      </section>
+
+      <div id="jobs-banner" class="jobs-banner hidden"></div>
+
+    </main>
+  </div>
+
+  <!-- Import Modal -->
+  <div id="modal-import" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="import-title">
+    <div class="modal-card glass-panel">
+      <div class="modal-head">
+        <h3 id="import-title">Import Modpack Profile</h3>
+        <button class="icon-close" data-close="modal-import" aria-label="Close">&times;</button>
+      </div>
+      <p class="modal-desc">Paste the path to a CurseForge <code>.zip</code>, Modrinth <code>.mrpack</code>, backup <code>.zip</code>, or CurseForge instance folder.</p>
+      <form id="form-import">
+        <label class="field"><span>Packs in Downloads</span><select id="pack-candidates"><option>Looking for packs…</option></select></label>
+        <label class="field">
+          <span>Source File or Folder Path</span>
+          <input type="text" id="import-path" required placeholder="Path to your pack archive or folder" />
+        </label>
+        <div id="native-browse" class="hidden">
+          <button type="button" class="btn btn-ghost" id="browse-file">Browse files…</button>
+          <button type="button" class="btn btn-ghost" id="browse-folder">Browse folders…</button>
+        </div>
+        <label class="field">
+          <span>Profile Name (optional)</span>
+          <input type="text" id="import-name" placeholder="Auto-detected from pack manifest if blank" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="modal-import">Cancel</button>
+          <button type="submit" class="btn btn-primary">Import Profile</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Snapshot Modal -->
+  <div id="modal-snapshot" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="snapshot-title">
+    <div class="modal-card glass-panel">
+      <div class="modal-head">
+        <h3 id="snapshot-title">Save current setup as Profile</h3>
+        <button class="icon-close" data-close="modal-snapshot" aria-label="Close">&times;</button>
+      </div>
+      <p class="modal-desc">Bind whatever mods and configs are currently in <code>.minecraft</code> to a toggleable profile.</p>
+      <form id="form-snapshot">
+        <label class="field">
+          <span>Profile Name</span>
+          <input type="text" id="snapshot-name" required placeholder="Example: Survival Pack" />
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Minecraft Version</span>
+            <input type="text" id="snapshot-mc" value="1.21.1" />
+          </label>
+          <label class="field">
+            <span>Mod Loader</span>
+            <input type="text" id="snapshot-loader" value="neoforge-21.1.267" />
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="modal-snapshot">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save &amp; Bind</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <dialog id="edit-profile" class="modal-card glass-panel" aria-labelledby="edit-title">
+    <form id="form-edit">
+      <div class="modal-head"><h3 id="edit-title">Edit profile</h3></div>
+      <label class="field">Name<input id="edit-name" required maxlength="64" /></label>
+      <div class="field-row">
+        <label class="field">Minecraft version<input id="edit-mc" required maxlength="32" /></label>
+        <label class="field">Loader<input id="edit-loader" required maxlength="32" /></label>
+      </div>
+      <label class="field">TLauncher version<select id="edit-version"></select></label>
+      <p class="modal-desc" id="edit-error" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="cancel-edit">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
